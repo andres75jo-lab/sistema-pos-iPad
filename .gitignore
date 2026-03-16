@@ -1,0 +1,18 @@
+# Dependencias Node
+node_modules/
+server/node_modules/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Variables de entorno
+.env
+.env.local
+
+# Mac
+.DS_Store
+
+# Editor
+.vscode/
+*.swp
