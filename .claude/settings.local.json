@@ -1,0 +1,30 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__Claude_Preview__preview_start",
+      "Bash(open http://localhost:3000)",
+      "Bash(chmod +x /Users/andresjimenez/Desktop/pos/deploy/deploy_dev.sh /Users/andresjimenez/Desktop/pos/deploy/deploy_prod.sh)",
+      "Bash(sshpass -p \"Tecnologymaps2025\" ssh -o StrictHostKeyChecking=no andresillo@186.28.10.132 \"echo ''=== Servicios POS ==='' && sudo systemctl status pos-api --no-pager -l 2>/dev/null | head -5 && echo '''' && echo ''=== Servicio DEV ==='' && sudo systemctl status pos-api-dev --no-pager -l 2>/dev/null | head -5 && echo '''' && echo ''=== Directorios ==='' && ls /opt/ && echo '''' && echo ''=== Puertos activos ==='' && sudo ss -tlnp | grep -E ''3001|3002|80|443''\")",
+      "Bash(sshpass -p \"Tecnologymaps2025\" ssh -o StrictHostKeyChecking=no andresillo@186.28.10.132 \":*)",
+      "Bash(sshpass -p \"Tecnologymaps2025\" ssh -o StrictHostKeyChecking=no andresillo@186.28.10.132 \"echo ''Tecnologymaps2025'' | sudo -S ufw allow 3002/tcp && echo ''Puerto 3002 abierto'' && sudo ufw status | grep -E ''3001|3002|80|443''\")",
+      "Bash(./deploy/deploy_dev.sh)",
+      "Bash(sshpass -p \"Tecnologymaps2025\" ssh -o StrictHostKeyChecking=no andresillo@186.28.10.132 \"echo ''Tecnologymaps2025'' | sudo -S mkdir -p /opt/pos-sistema-dev && echo ''Tecnologymaps2025'' | sudo -S chown -R andresillo:andresillo /opt/pos-sistema-dev && echo ''Directorio creado OK''\")",
+      "Bash(curl -s https://tecnologymaps2025.com/api/health)",
+      "Bash(sshpass -p:*)",
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\" http://186.28.10.132:8080)",
+      "Bash(node --check /Users/andresjimenez/Desktop/pos/server/server.js)",
+      "Bash(./deploy/deploy_prod.sh)",
+      "Bash(/Users/andresjimenez/Desktop/pos/deploy/deploy_prod.sh)",
+      "Bash(awk 'NR>=6617 && NR<=6830' /Users/andresjimenez/Desktop/pos/js/app-fixed-final.js)",
+      "Bash(node --check /Users/andresjimenez/Desktop/pos/js/app-fixed-final.js)",
+      "Bash(curl -s http://localhost:3000/css/styles.css)",
+      "Bash(curl -s http://localhost:3000/js/app-fixed-final.js)",
+      "Bash(lsof -ti:3000)",
+      "Bash(xargs kill -9)",
+      "Bash(lsof -i :3000)",
+      "Bash(kill 45806)",
+      "Bash(curl -s http://127.0.0.1:3000/api/health)",
+      "Bash(lsof -i :3000 -t)"
+    ]
+  }
+}
