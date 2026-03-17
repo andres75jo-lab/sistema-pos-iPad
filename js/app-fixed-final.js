@@ -328,14 +328,9 @@ window.login = async function() {
         updateSettingsUI();
         (function syncInventoryTabBar() {
             const tabBar = document.getElementById('inventory-tabs-bar');
-            if (tabBar) tabBar.classList.toggle('hidden', !settings.recipesEnabled);
-            if (settings.recipesEnabled) {
-                inventoryActiveTab = 'insumos';
-                ['insumos', 'productos'].forEach(t => { const el = document.getElementById(`inv-tab-${t}`); if (el) el.classList.toggle('active', t === 'insumos'); });
-                const btn = document.getElementById('add-inventory-btn');
-                if (btn) btn.innerHTML = '<i class="fas fa-plus"></i> Agregar Insumo';
-                const chk = document.getElementById('new-product-is-component');
-                if (chk) chk.checked = true;
+            if (tabBar) tabBar.classList.toggle('hidden', !settings.recipesEnabled && !settings.heladeriaEnabled);
+            if (settings.recipesEnabled || settings.heladeriaEnabled) {
+                _applyInventoryTabsUI();
                 updateInventoryForm();
             }
         })();
@@ -478,17 +473,9 @@ window.login = async function() {
         // Inicializar pestañas de inventario si recipesEnabled ya está activo
         (function syncInventoryTabBar() {
             const tabBar = document.getElementById('inventory-tabs-bar');
-            if (tabBar) tabBar.classList.toggle('hidden', !settings.recipesEnabled);
-            if (settings.recipesEnabled) {
-                inventoryActiveTab = 'insumos';
-                ['insumos', 'productos'].forEach(t => {
-                    const el = document.getElementById(`inv-tab-${t}`);
-                    if (el) el.classList.toggle('active', t === 'insumos');
-                });
-                const btn = document.getElementById('add-inventory-btn');
-                if (btn) btn.innerHTML = '<i class="fas fa-plus"></i> Agregar Insumo';
-                const chk = document.getElementById('new-product-is-component');
-                if (chk) chk.checked = true;
+            if (tabBar) tabBar.classList.toggle('hidden', !settings.recipesEnabled && !settings.heladeriaEnabled);
+            if (settings.recipesEnabled || settings.heladeriaEnabled) {
+                _applyInventoryTabsUI();
                 updateInventoryForm();
             }
         })();
@@ -3077,7 +3064,7 @@ let paymentReminders = [];
                 }
 
                 const filtered = productsToFilter.filter(p => {
-                    if (settings.recipesEnabled && p.isComponent) return false;
+                    if (p.isComponent) return false;
                     const name = (p.name || '').toLowerCase();
                     const code = (p.code || '').toLowerCase();
                     return name.includes(term) || code.includes(term);
@@ -3104,7 +3091,7 @@ let paymentReminders = [];
                 }
 
                 const exact = productsToFilter.find(p => {
-                    if (settings.recipesEnabled && p.isComponent) return false;
+                    if (p.isComponent) return false;
                     return String(p.code || '').toLowerCase() === term;
                 });
                 if (exact) {
@@ -6226,20 +6213,8 @@ let paymentReminders = [];
                 if (Date.now() - _lastProductSyncTime > 45000) {
                     try { syncFetchProductsAndReplace().then(() => { _lastProductSyncTime = Date.now(); }).catch(() => {}); } catch (_) {}
                 }
-                // Sincronizar tab bar con el estado actual de recipesEnabled
-                const tabBar = document.getElementById('inventory-tabs-bar');
-                if (tabBar) tabBar.classList.toggle('hidden', !settings.recipesEnabled);
-                // Mostrar tab Grupos si heladería activa
-                const gruposTabEl = document.getElementById('inv-tab-grupos');
-                if (gruposTabEl) gruposTabEl.classList.toggle('hidden', !settings.heladeriaEnabled);
-                if (settings.recipesEnabled && inventoryActiveTab === 'todos') {
-                    inventoryActiveTab = 'insumos';
-                    ['insumos','productos'].forEach(t => { const el = document.getElementById(`inv-tab-${t}`); if (el) el.classList.toggle('active', t === 'insumos'); });
-                    const btn = document.getElementById('add-inventory-btn');
-                    if (btn) btn.innerHTML = '<i class="fas fa-plus"></i> Agregar Insumo';
-                    const chk = document.getElementById('new-product-is-component');
-                    if (chk) chk.checked = true;
-                }
+                // Sincronizar tabs con configuración actual
+                _applyInventoryTabsUI();
                 updateInventoryTable();
                 updateInventoryForm();
                 if (inventoryActiveTab === 'productos') populateNewProductInsumoSelect();
@@ -6644,10 +6619,13 @@ let paymentReminders = [];
                     const product = _gridFullList.find(p => p.code === code);
                     if (!product) return;
                     const hasRecipeCard = settings.recipesEnabled && !product.isComponent && Array.isArray(product.recipe) && product.recipe.length > 0;
-                    if (!hasRecipeCard) return;
-                    const available = computeProductAvailableStockAfterCart(product);
+                    const isHelCard = settings.heladeriaEnabled && Array.isArray(product.heladeriaStructure) && product.heladeriaStructure.length > 0;
+                    if (!hasRecipeCard && !isHelCard) return;
+                    const available = isHelCard
+                        ? computeHeladeriaAvailableStock(product)
+                        : computeProductAvailableStockAfterCart(product);
                     const stockEl = card.querySelector('.product-stock');
-                    if (stockEl) stockEl.textContent = `${available} disponibles`;
+                    if (stockEl) stockEl.textContent = isHelCard ? `🍦 ${available} disponibles` : `${available} disponibles`;
                     const btn = card.querySelector('button');
                     if (btn) btn.disabled = available <= 0;
                     card.style.opacity = available <= 0 ? '0.45' : '';
@@ -6678,18 +6656,24 @@ let paymentReminders = [];
                 priceDisplay = `<span style="text-decoration:line-through;color:#999;">${formatCurrency(product.price)}</span> <span style="color:#e74c3c;">${formatCurrency(discountedPrice)}</span> <span class="discount-badge">-${discount.percentage}%</span>`;
             }
             const hasRecipeGrid = settings.recipesEnabled && !product.isComponent && Array.isArray(product.recipe) && product.recipe.length > 0;
+            const isHeladeriaProduct = settings.heladeriaEnabled && Array.isArray(product.heladeriaStructure) && product.heladeriaStructure.length > 0;
+            const heladeriaStock = isHeladeriaProduct ? computeHeladeriaAvailableStock(product) : 0;
             const stockDisplayGrid = product.variablePrice
                 ? `<span style="font-size:1.1em;">∞</span> disponibles`
-                : hasRecipeGrid
-                    ? `${computeProductAvailableStockAfterCart(product)} disponibles`
-                    : (product.stockUnit === 'kg')
-                        ? `${(Number(product.stock || 0)).toFixed(3).replace(/\.0+$/,'').replace(/(\.\d*[1-9])0+$/,'$1')} kg disponibles`
-                        : `${product.stock} disponibles`;
-            return `<div class="product-card" data-code="${product.code}">
+                : isHeladeriaProduct
+                    ? (heladeriaStock > 0 ? `🍦 ${heladeriaStock} disponibles` : `<span style="color:#e74c3c;">Sin ingredientes</span>`)
+                    : hasRecipeGrid
+                        ? `${computeProductAvailableStockAfterCart(product)} disponibles`
+                        : (product.stockUnit === 'kg')
+                            ? `${(Number(product.stock || 0)).toFixed(3).replace(/\.0+$/,'').replace(/(\.\d*[1-9])0+$/,'$1')} kg disponibles`
+                            : `${product.stock} disponibles`;
+            const cardOpacity = (isHeladeriaProduct && heladeriaStock <= 0) ? 'opacity:0.45;' : '';
+            const btnDisabled = (isHeladeriaProduct && heladeriaStock <= 0) ? 'disabled' : '';
+            return `<div class="product-card" data-code="${product.code}" style="${cardOpacity}">
                 <div class="product-name" title="${product.name}">${product.name}</div>
                 <div class="product-price">${priceDisplay}</div>
                 <div class="product-stock">${stockDisplayGrid}</div>
-                <button class="primary" style="margin-top:10px;width:100%;padding:8px 5px;" data-code="${product.code}">
+                <button class="primary" style="margin-top:10px;width:100%;padding:8px 5px;" data-code="${product.code}" ${btnDisabled}>
                     <i class="fas fa-cart-plus"></i> Agregar
                 </button>
             </div>`;
@@ -6750,11 +6734,14 @@ let paymentReminders = [];
                 }
                 const base = state.filtered || productsToShow;
                 const list = base
-                    .filter(p => !settings.recipesEnabled || !p.isComponent)
+                    .filter(p => !p.isComponent) // insumos nunca en grilla de ventas
                     .filter(p => {
-                        if (p.variablePrice) return true; // precio variable = stock ilimitado
-                        if (settings.heladeriaEnabled && !p.isComponent) return true; // heladería: stock por ingredientes
-                        if (settings.recipesEnabled && !p.isComponent && Array.isArray(p.recipe) && p.recipe.length > 0) {
+                        if (p.variablePrice) return true;
+                        // Heladería: siempre mostrar (botón se deshabilita si no hay ingredientes)
+                        if (settings.heladeriaEnabled && Array.isArray(p.heladeriaStructure) && p.heladeriaStructure.length > 0) {
+                            return true;
+                        }
+                        if (settings.recipesEnabled && Array.isArray(p.recipe) && p.recipe.length > 0) {
                             return computeProductAvailableStock(p) > 0;
                         }
                         return (parseFloat(p.stock) || 0) > 0;
@@ -6848,6 +6835,21 @@ let paymentReminders = [];
                 const availableStock = hasRecipe ? computeProductAvailableStockAfterCart(product) : (parseFloat(product.stock) || 0);
 
                 if (!product.variablePrice && availableStock <= 0) {
+                    // Heladería: productos armables (no insumos) nunca bloquear por stock=0
+                    if (settings.heladeriaEnabled && !product.isComponent) {
+                        if (Array.isArray(product.heladeriaStructure) && product.heladeriaStructure.length > 0) {
+                            openHeladeriaArmadoModal(product);
+                        } else {
+                            // Sin estructura: agregar directo al carrito
+                            const existing = currentCart.find(i => i.code === product.code);
+                            if (existing) existing.quantity += 1;
+                            else currentCart.push({ ...product, quantity: 1 });
+                            updateCartTable();
+                            updateProductsGrid();
+                            showToast('success', product.name, 'Agregado al carrito');
+                        }
+                        return;
+                    }
                     alert('No hay suficiente stock' + (hasRecipe ? ' de insumos para preparar este producto' : ' de este producto'));
                     return;
                 }
@@ -7801,7 +7803,7 @@ function updateCreditAmount() {
             const sel = document.getElementById('new-product-ingredient-group');
             if (!sel) return;
             const currentVal = sel.value;
-            sel.innerHTML = '<option value="">🍦 Grupo de ingrediente (opcional)</option>' +
+            sel.innerHTML = '<option value="">— Selecciona un grupo —</option>' +
                 ingredientGroups.map(g => `<option value="${g.id}">${g.name}</option>`).join('');
             if (currentVal) sel.value = currentVal;
         }
@@ -7813,9 +7815,12 @@ function updateCreditAmount() {
 
         function renderHeladeriaStructureForm(currentStructure) {
             if (!settings.heladeriaEnabled) return '';
-            _heladeriaStructureDraft = _normalizeStructure(
-                Array.isArray(currentStructure) ? currentStructure : []
-            );
+            const incoming = _normalizeStructure(Array.isArray(currentStructure) ? currentStructure : []);
+            // Solo resetear el draft si viene con datos de un producto existente (edición)
+            // o si el draft está vacío (nuevo producto, primer render)
+            if (incoming.length > 0 || _heladeriaStructureDraft.length === 0) {
+                _heladeriaStructureDraft = incoming;
+            }
             _heladeriaAddMode = null;
             return _heladeriaRenderStructureHTML();
         }
@@ -7988,9 +7993,19 @@ function updateCreditAmount() {
                     ? (ingredientGroups.find(g => g.id === s.groupId)?.color || _categoryColor(s.category))
                     : _categoryColor(s.category);
                 const catId = _catId(s.category);
+                const groupForSlot = s.groupId ? ingredientGroups.find(g => g.id === s.groupId) : null;
                 const insumos = products.filter(p => {
                     if (!p.isComponent || Number(p.stock || 0) <= 0) return false;
-                    if (s.groupId) return p.ingredientGroupId === s.groupId;
+                    if (s.groupId) {
+                        // 1. Coincidencia directa por groupId
+                        if (p.ingredientGroupId === s.groupId) return true;
+                        // 2. Fallback: nombre de categoría del insumo igual al nombre del grupo
+                        const groupName = groupForSlot ? groupForSlot.name : s.category;
+                        if ((p.category || '').toLowerCase() === groupName.toLowerCase()) return true;
+                        // 3. Fallback: nombre de categoría del insumo igual a s.category
+                        if ((p.category || '').toLowerCase() === s.category.toLowerCase()) return true;
+                        return false;
+                    }
                     return (p.category || 'General') === s.category;
                 });
                 const catSafe = s.category.replace(/'/g, "\\'").replace(/"/g, '&quot;');
@@ -9205,6 +9220,39 @@ async function completeSale() {
             return maxUnits === Infinity ? 0 : maxUnits;
         }
 
+        // Calcula cuántos productos heladería se pueden armar según stock de insumos por grupo
+        function computeHeladeriaAvailableStock(product) {
+            const struct = _normalizeStructure(Array.isArray(product.heladeriaStructure) ? product.heladeriaStructure : []);
+            if (!struct.length) return 0;
+            let minPossible = Infinity;
+            for (const s of struct) {
+                if (s.type === 'fixed') {
+                    // Insumo fijo: stock directo dividido por qty requerida
+                    const insumo = products.find(p => p.code === s.code && p.isComponent);
+                    if (!insumo) return 0;
+                    const possible = Math.floor((Number(insumo.stock) || 0) / (Number(s.qty) || 1));
+                    minPossible = Math.min(minPossible, possible);
+                } else if (s.type === 'category') {
+                    // Grupo: suma todo el stock de insumos del grupo ÷ qty requerida
+                    const groupInsumos = products.filter(p => {
+                        if (!p.isComponent || Number(p.stock || 0) <= 0) return false;
+                        if (s.groupId) {
+                            const grp = ingredientGroups.find(g => g.id === s.groupId);
+                            const grpName = grp ? grp.name : s.category;
+                            return p.ingredientGroupId === s.groupId ||
+                                (p.category || '').toLowerCase() === grpName.toLowerCase() ||
+                                (p.category || '').toLowerCase() === s.category.toLowerCase();
+                        }
+                        return (p.category || 'General') === s.category;
+                    });
+                    const totalStock = groupInsumos.reduce((sum, p) => sum + (Number(p.stock) || 0), 0);
+                    const possible = Math.floor(totalStock / (Number(s.qty) || 1));
+                    minPossible = Math.min(minPossible, possible);
+                }
+            }
+            return minPossible === Infinity ? 0 : minPossible;
+        }
+
         // Como el anterior pero descuenta lo que ya está comprometido en el carrito
         function computeProductAvailableStockAfterCart(product) {
             const recipe = Array.isArray(product.recipe) ? product.recipe : [];
@@ -9442,6 +9490,68 @@ async function completeSale() {
         window.saveEditRecipe = saveEditRecipe;
         // ===== FIN MODAL EDITAR RECETA =====
 
+        // Asignar grupo a insumo directamente desde la tabla de inventario
+        function assignInsumoGroup(code, groupId) {
+            const p = products.find(x => x.code === code || String(x.id || '') === String(code));
+            if (!p) return;
+            const group = ingredientGroups.find(g => g.id === groupId);
+            p.ingredientGroupId = groupId || undefined;
+            p.category = group ? group.name : (p.category || 'General');
+            saveToLocalStorage();
+            try { syncSaveProduct(p).catch(() => {}); } catch (_) {}
+            showToast('success', 'Grupo asignado', group ? `"${p.name}" → ${group.name}` : `"${p.name}" sin grupo`);
+            updateInventoryTable();
+        }
+        window.assignInsumoGroup = assignInsumoGroup;
+
+        // ── Aplica visibilidad de tabs según configuración activa ────────
+        function _applyInventoryTabsUI() {
+            const useTabs = settings.recipesEnabled || settings.heladeriaEnabled;
+            const tabBar = document.getElementById('inventory-tabs-bar');
+            if (tabBar) tabBar.classList.toggle('hidden', !useTabs);
+
+            // Tab Grupos: solo visible con heladería
+            const gruposTab = document.getElementById('inv-tab-grupos');
+            if (gruposTab) gruposTab.classList.toggle('hidden', !settings.heladeriaEnabled);
+
+            if (useTabs) {
+                // Si estábamos en 'todos' o en 'grupos' sin heladería → ir a insumos
+                if (inventoryActiveTab === 'todos' ||
+                    (inventoryActiveTab === 'grupos' && !settings.heladeriaEnabled)) {
+                    inventoryActiveTab = 'insumos';
+                }
+                // Activar pestaña correcta
+                ['insumos', 'productos', 'grupos'].forEach(t => {
+                    const el = document.getElementById(`inv-tab-${t}`);
+                    if (el) el.classList.toggle('active', t === inventoryActiveTab);
+                });
+                const btn = document.getElementById('add-inventory-btn');
+                if (btn) btn.innerHTML = `<i class="fas fa-plus"></i> Agregar ${inventoryActiveTab === 'productos' ? 'Producto' : 'Insumo'}`;
+                const chk = document.getElementById('new-product-is-component');
+                if (chk) chk.checked = inventoryActiveTab === 'insumos';
+
+                // Mostrar/ocultar secciones según tab activo
+                const formSection = document.getElementById('inventory-form-section');
+                if (formSection) formSection.style.display = inventoryActiveTab === 'grupos' ? 'none' : '';
+                const listSection = document.getElementById('inventory-list-section');
+                if (listSection) listSection.style.display = inventoryActiveTab === 'grupos' ? 'none' : '';
+                const gruposSection = document.getElementById('grupos-section');
+                if (gruposSection) gruposSection.classList.toggle('hidden', inventoryActiveTab !== 'grupos');
+            } else {
+                inventoryActiveTab = 'todos';
+                const btn = document.getElementById('add-inventory-btn');
+                if (btn) btn.innerHTML = '<i class="fas fa-plus"></i> Agregar Producto';
+                const chk = document.getElementById('new-product-is-component');
+                if (chk) chk.checked = false;
+                const formSection = document.getElementById('inventory-form-section');
+                if (formSection) formSection.style.display = '';
+                const listSection = document.getElementById('inventory-list-section');
+                if (listSection) listSection.style.display = '';
+                const gruposSection = document.getElementById('grupos-section');
+                if (gruposSection) gruposSection.classList.add('hidden');
+            }
+        }
+
         function switchInventoryTab(tab) {
             inventoryActiveTab = tab;
             const isGrupos = tab === 'grupos';
@@ -9479,6 +9589,8 @@ async function completeSale() {
             // ── Limpiar formulario ────────────────────────────────────────
             newProductRecipe = [];
             renderNewProductRecipePreview();
+            _heladeriaStructureDraft = []; // limpiar estructura al cambiar de tab
+            _heladeriaAddMode = null;
             ['new-product-name','new-product-code','new-product-price','new-product-arrival-price','new-product-stock'].forEach(id => {
                 const el = document.getElementById(id);
                 if (el) el.value = '';
@@ -9606,29 +9718,47 @@ async function completeSale() {
                     for (; i < end; i++) {
                         const product = list[i];
                         const discount = discountMap.get(product.code);
-                        // Stock: para productos con receta, calcular cuántos se pueden preparar
-                        const isProductoConReceta = !product.isComponent && capturedTab === 'productos';
-                        const stockReal = isProductoConReceta
-                            ? computeProductAvailableStock(product)
-                            : (parseFloat(product.stock) || 0);
-                        const isLow = product.variablePrice ? false : stockReal < threshold;
+                        // Stock: calcular disponibles según tipo de producto
+                        const isHeladeriaProducto = settings.heladeriaEnabled && !product.isComponent
+                            && Array.isArray(product.heladeriaStructure) && product.heladeriaStructure.length > 0;
+                        const isProductoConReceta = !product.isComponent && !isHeladeriaProducto && capturedTab === 'productos';
+                        const stockReal = isHeladeriaProducto
+                            ? computeHeladeriaAvailableStock(product)
+                            : isProductoConReceta
+                                ? computeProductAvailableStock(product)
+                                : (parseFloat(product.stock) || 0);
+                        const isLow = product.variablePrice ? false : isHeladeriaProducto ? false : stockReal < threshold;
                         const stockDisplay = product.variablePrice
                             ? `∞`
-                            : isProductoConReceta
-                                ? `<span title="Unidades que pueden prepararse con los insumos actuales">${stockReal} posibles</span>`
-                                : (product.stockUnit === 'kg')
-                                    ? `${(Number(product.stock || 0)).toFixed(3).replace(/\.0+$/,'').replace(/(\.\d*[1-9])0+$/,'$1')} kg`
-                                    : `${product.stock}`;
+                            : isHeladeriaProducto
+                                ? `<span title="Calculado según stock de insumos">🍦 ${stockReal} posibles</span>`
+                                : isProductoConReceta
+                                    ? `<span title="Unidades que pueden prepararse con los insumos actuales">${stockReal} posibles</span>`
+                                    : (product.stockUnit === 'kg')
+                                        ? `${(Number(product.stock || 0)).toFixed(3).replace(/\.0+$/,'').replace(/(\.\d*[1-9])0+$/,'$1')} kg`
+                                        : `${product.stock}`;
                         const computedCost = (!product.isComponent && settings.recipesEnabled) ? computeRecipeCostForProduct(product) : (product.cost || 0);
                         const isComponentRow = settings.recipesEnabled && !!product.isComponent;
                         const rowClass = `${isLow ? 'low-stock' : ''}${isComponentRow ? (isLow ? ' is-component' : 'is-component') : ''}`;
 
                         const productKey = product.code || String(product.id || '');
+                        // En heladería+insumos: mostrar selector de grupo inline
+                        const showGroupSel = settings.heladeriaEnabled && product.isComponent && capturedTab === 'insumos';
+                        const groupSelHtml = showGroupSel ? (() => {
+                            const opts = ingredientGroups.map(g =>
+                                `<option value="${g.id}" ${product.ingredientGroupId === g.id ? 'selected' : ''}>${g.name}</option>`
+                            ).join('');
+                            return `<select onchange="assignInsumoGroup('${productKey}', this.value)"
+                                style="font-size:0.78em;padding:3px 5px;border-radius:6px;border:1.5px solid #e2e8f0;max-width:120px;background:${product.ingredientGroupId ? '#f0fdf4' : '#fff3f3'}">
+                                <option value="">— Sin grupo —</option>${opts}
+                            </select>`;
+                        })() : (product.category || 'N/A');
+
                         html += `
                     <tr class="${rowClass}">
                         <td data-label="Código">${product.code || ''}</td>
                         <td data-label="Nombre">${product.name} ${discount ? `<span class="discount-badge">-${discount.percentage}%</span>` : ''}</td>
-                        <td data-label="Categoría">${product.category || 'N/A'}</td>
+                        <td data-label="Categoría">${groupSelHtml}</td>
                         <td data-label="Precio">${formatCurrency(product.price)}</td>
                         <td data-label="Precio de llegada">${formatCurrency(computedCost)}</td>
                         <td data-label="Stock">${stockDisplay}</td>
@@ -11856,43 +11986,17 @@ async function completeSale() {
             }
 
             if (key === 'heladeriaEnabled') {
-                if (value) {
-                    // Heladería requiere recetas activas (manejo de insumos)
-                    settings.recipesEnabled = true;
-                    updateSettings('recipesEnabled', true);
-                }
-                // Mostrar/ocultar tab Grupos
-                const gruposTab = document.getElementById('inv-tab-grupos');
-                if (gruposTab) gruposTab.classList.toggle('hidden', !value);
-                // Si se desactiva y estaba en grupos, volver a insumos
-                if (!value && inventoryActiveTab === 'grupos') switchInventoryTab('insumos');
+                _applyInventoryTabsUI();
                 updateSettingsUI();
                 updateInventoryForm();
+                updateInventoryTable();
                 updateProductsGrid();
+                updateCategoryFilter();
             }
 
             if (key === 'recipesEnabled') {
-                const tabBar = document.getElementById('inventory-tabs-bar');
-                if (tabBar) tabBar.classList.toggle('hidden', !value);
-                if (value) {
-                    // Al activar: ir a pestaña Insumos por defecto
-                    inventoryActiveTab = 'insumos';
-                    ['insumos', 'productos'].forEach(t => {
-                        const el = document.getElementById(`inv-tab-${t}`);
-                        if (el) el.classList.toggle('active', t === 'insumos');
-                    });
-                    const btn = document.getElementById('add-inventory-btn');
-                    if (btn) btn.innerHTML = '<i class="fas fa-plus"></i> Agregar Insumo';
-                    const chk = document.getElementById('new-product-is-component');
-                    if (chk) chk.checked = true;
-                } else {
-                    // Al desactivar: volver al modo unificado
-                    inventoryActiveTab = 'todos';
-                    const btn = document.getElementById('add-inventory-btn');
-                    if (btn) btn.innerHTML = '<i class="fas fa-plus"></i> Agregar Producto';
-                    const chk = document.getElementById('new-product-is-component');
-                    if (chk) chk.checked = false;
-                }
+                _applyInventoryTabsUI();
+                updateSettingsUI();
                 updateInventoryForm();
                 updateInventoryTable();
                 updateProductsGrid();
@@ -12978,36 +13082,53 @@ async function completeSale() {
                 if (catSel) catSel.style.display = hideCategory ? 'none' : '';
             }
 
-            if (settings.recipesEnabled) {
+            if (settings.recipesEnabled || settings.heladeriaEnabled) {
                 if (inventoryActiveTab === 'insumos') {
-                    // Pestaña Insumos: costo + stock, sin receta
+                    // ── Tab INSUMOS: nombre, código, stock, costo, grupo ──────────
                     if (insumoBox) insumoBox.classList.add('hidden');
                     if (chk) chk.checked = true;
+                    // Sin precio de venta
                     if (priceEl) { priceEl.disabled = true; priceEl.style.display = 'none'; priceEl.value = ''; }
+                    // Con costo (opcional en heladería)
                     if (costContainer) costContainer.style.display = '';
                     if (costEl) costEl.disabled = false;
-                    // Mostrar campos de stock
+                    // Con stock — asegurar que el row y los campos son visibles
+                    const stockCatRowIns = document.getElementById('new-product-stock-category-row');
+                    if (stockCatRowIns) stockCatRowIns.style.display = '';
                     const stockFields = document.getElementById('new-product-stock-fields');
                     if (stockFields) stockFields.style.display = 'flex';
-                    // Ocultar sección de receta
+                    // Sin receta
                     const recipeSection = document.getElementById('new-product-recipe-section');
                     if (recipeSection) recipeSection.classList.add('hidden');
+                    // Sin precio variable
+                    const varPriceLabel = document.getElementById('new-product-variable-price')?.closest('div');
+                    if (varPriceLabel) varPriceLabel.style.display = 'none';
+
                 } else if (inventoryActiveTab === 'productos') {
-                    // Pestaña Productos: sin stock ni costo, con receta inline
+                    // ── Tab PRODUCTOS: nombre, código, precio venta, estructura ───
                     if (insumoBox) insumoBox.classList.add('hidden');
                     if (chk) chk.checked = false;
+                    // Con precio de venta
                     if (priceEl) { priceEl.disabled = false; priceEl.style.display = ''; }
+                    // Sin costo ni stock
                     if (costContainer) costContainer.style.display = 'none';
                     if (costEl) { costEl.disabled = true; costEl.value = ''; }
-                    // Ocultar campos de stock
                     const stockFields = document.getElementById('new-product-stock-fields');
                     if (stockFields) stockFields.style.display = 'none';
-                    // Receta: visible solo si heladería NO está activo
+                    // Sin precio variable en heladería
+                    const varPriceLabel = document.getElementById('new-product-variable-price')?.closest('div');
+                    if (varPriceLabel) varPriceLabel.style.display = settings.heladeriaEnabled ? 'none' : '';
+                    // Receta: solo si NO es heladería
                     const recipeSection = document.getElementById('new-product-recipe-section');
                     if (recipeSection) {
                         if (settings.heladeriaEnabled) recipeSection.classList.add('hidden');
                         else recipeSection.classList.remove('hidden');
                     }
+                    // Ocultar categoría en heladería productos
+                    const catSel2 = document.getElementById('new-product-category');
+                    if (catSel2) catSel2.style.display = settings.heladeriaEnabled ? 'none' : '';
+                    const stockCatRow2 = document.getElementById('new-product-stock-category-row');
+                    if (stockCatRow2) stockCatRow2.style.display = settings.heladeriaEnabled ? 'none' : '';
                 } else {
                     // Sin pestañas activas (modo 'todos'): mostrar checkbox manual
                     if (insumoBox) {
@@ -13310,6 +13431,11 @@ async function completeSale() {
                 const heladeriaStructure = settings.heladeriaEnabled ? getHeladeriaStructureFromForm() : [];
                 const isHeladeriaProduct = heladeriaStructure.length > 0;
 
+                if (settings.heladeriaEnabled && !isHeladeriaProduct) {
+                    showToast('error', 'Sin estructura', 'Agrega al menos un ingrediente fijo o un grupo al producto');
+                    return;
+                }
+
                 // Receta requerida solo si heladería no está activo
                 if (!settings.heladeriaEnabled && !isHeladeriaProduct && !newProductRecipe.length) {
                     showToast('error', 'Error', 'Agrega al menos un ingrediente a la receta');
@@ -13393,6 +13519,12 @@ async function completeSale() {
                     g.name.toLowerCase() === (category || '').toLowerCase()
                 );
                 if (matchedGroup) ingredientGroupId = matchedGroup.id;
+            }
+
+            // En heladería, el grupo es obligatorio para los insumos
+            if (settings.heladeriaEnabled && isComponent && !ingredientGroupId) {
+                showToast('error', 'Grupo requerido', 'Selecciona a qué grupo pertenece este insumo');
+                return;
             }
 
             // Si tiene grupo, usar el nombre del grupo como categoría (coherencia)

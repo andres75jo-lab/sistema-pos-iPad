@@ -280,7 +280,8 @@ async function runTenantMigrations(db, accountId) {
         { name: '20260226_settings_mediumtext', run: async () => { await ensureSettingsTable(db); } },
         { name: '20260226_notes_sender_role', run: async () => { await ensureNotesTable(db); } },
         { name: '20260303_products_recipes_schema', run: async () => { await ensureProductsRecipeSchema(db); await ensureSaleItemsQtyDecimal(db); } },
-        { name: '20260311_devoluciones_table', run: async () => { await ensureDevolucionesTable(db); } }
+        { name: '20260311_devoluciones_table', run: async () => { await ensureDevolucionesTable(db); } },
+        { name: '20260317_heladeria_schema', run: async () => { await ensureProductsRecipeSchema(db); await ensureIngredientGroupsTable(db); } }
       ];
 
       for (const m of migrations) {
@@ -663,13 +664,21 @@ router.post('/products', authorize(['admin','super_admin']), async (req, res) =>
     } catch (_) {
       recipeStr = null;
     }
+    const ingredientGroupId = payload.ingredientGroupId || payload.ingredient_group_id || null;
+    const heladeriaStructureRaw = payload.heladeriaStructure || payload.heladeria_structure_json || null;
+    let heladeriaStructureStr = null;
+    try {
+      if (!heladeriaStructureRaw) heladeriaStructureStr = null;
+      else if (typeof heladeriaStructureRaw === 'string') heladeriaStructureStr = heladeriaStructureRaw;
+      else heladeriaStructureStr = JSON.stringify(heladeriaStructureRaw);
+    } catch (_) { heladeriaStructureStr = null; }
     const store = payload.store || (req.headers['x-store'] || 'principal');
 
     let result;
     try {
       [result] = await req.db.query(
-        'INSERT INTO products (sku,name,category,price,cost,stock,stock_unit,is_component,recipe_json,variable_price,no_stock_discount,store) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-        [sku, name, category, price, cost, stock, stockUnit, isComponent, recipeStr, variablePrice, noStockDiscount, store]
+        'INSERT INTO products (sku,name,category,price,cost,stock,stock_unit,is_component,recipe_json,variable_price,no_stock_discount,ingredient_group_id,heladeria_structure_json,store) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [sku, name, category, price, cost, stock, stockUnit, isComponent, recipeStr, variablePrice, noStockDiscount, ingredientGroupId, heladeriaStructureStr, store]
       );
     } catch (e) {
       [result] = await req.db.query(
@@ -766,7 +775,22 @@ router.put('/products/:sku', authorize(['admin','super_admin']), async (req, res
       fields.push('recipe_json = ?');
       values.push(str);
     }
-    
+    if (payload.ingredientGroupId !== undefined || payload.ingredient_group_id !== undefined) {
+      fields.push('ingredient_group_id = ?');
+      values.push(payload.ingredientGroupId || payload.ingredient_group_id || null);
+    }
+    if (payload.heladeriaStructure !== undefined || payload.heladeria_structure_json !== undefined) {
+      const raw = payload.heladeriaStructure !== undefined ? payload.heladeriaStructure : payload.heladeria_structure_json;
+      let str = null;
+      try {
+        if (!raw) str = null;
+        else if (typeof raw === 'string') str = raw;
+        else str = JSON.stringify(raw);
+      } catch (_) { str = null; }
+      fields.push('heladeria_structure_json = ?');
+      values.push(str);
+    }
+
     // Always update updated_at
     fields.push('updated_at = ?');
     // Format as YYYY-MM-DD HH:MM:SS for MySQL
@@ -788,6 +812,49 @@ router.put('/products/:sku', authorize(['admin','super_admin']), async (req, res
 
   } catch (err) {
     console.error('Error updating product:', err);
+    res.status(500).json({ error: 'db_error', message: String(err && err.message || err) });
+  }
+});
+
+// ══════════════════════════════════════════════════════════════════
+// INGREDIENT GROUPS (Heladería)
+// ══════════════════════════════════════════════════════════════════
+
+// GET /ingredient-groups
+router.get('/ingredient-groups', authorize(['admin','super_admin','manager','cashier']), async (req, res) => {
+  try {
+    await ensureIngredientGroupsTable(req.db);
+    const [rows] = await req.db.query('SELECT * FROM ingredient_groups ORDER BY created_at ASC');
+    res.json(rows);
+  } catch (err) {
+    res.status(500).json({ error: 'db_error', message: String(err && err.message || err) });
+  }
+});
+
+// POST /ingredient-groups
+router.post('/ingredient-groups', authorize(['admin','super_admin']), async (req, res) => {
+  try {
+    await ensureIngredientGroupsTable(req.db);
+    const { id, name, color, store } = req.body;
+    if (!id || !name) return res.status(400).json({ error: 'missing_fields', message: 'id y name son requeridos' });
+    await req.db.query(
+      'INSERT INTO ingredient_groups (id, name, color, store) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE name=VALUES(name), color=VALUES(color)',
+      [id, name, color || '#4fc3f7', store || 'all']
+    );
+    const [rows] = await req.db.query('SELECT * FROM ingredient_groups WHERE id = ?', [id]);
+    res.status(201).json(rows[0]);
+  } catch (err) {
+    res.status(500).json({ error: 'db_error', message: String(err && err.message || err) });
+  }
+});
+
+// DELETE /ingredient-groups/:id
+router.delete('/ingredient-groups/:id', authorize(['admin','super_admin']), async (req, res) => {
+  try {
+    await ensureIngredientGroupsTable(req.db);
+    await req.db.query('DELETE FROM ingredient_groups WHERE id = ?', [req.params.id]);
+    res.json({ success: true });
+  } catch (err) {
     res.status(500).json({ error: 'db_error', message: String(err && err.message || err) });
   }
 });
@@ -2595,6 +2662,27 @@ async function ensureProductsRecipeSchema(db) {
     if (!byName.has('no_stock_discount')) {
       await db.query("ALTER TABLE products ADD COLUMN no_stock_discount TINYINT(1) NOT NULL DEFAULT 0 AFTER variable_price");
     }
+    if (!byName.has('ingredient_group_id')) {
+      await db.query("ALTER TABLE products ADD COLUMN ingredient_group_id VARCHAR(64) NULL DEFAULT NULL AFTER no_stock_discount");
+    }
+    if (!byName.has('heladeria_structure_json')) {
+      await db.query("ALTER TABLE products ADD COLUMN heladeria_structure_json MEDIUMTEXT NULL AFTER ingredient_group_id");
+    }
+  } catch (_) {}
+}
+
+async function ensureIngredientGroupsTable(db) {
+  try {
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS ingredient_groups (
+        id VARCHAR(64) NOT NULL,
+        name VARCHAR(128) NOT NULL,
+        color VARCHAR(16) NOT NULL DEFAULT '#4fc3f7',
+        store VARCHAR(64) NOT NULL DEFAULT 'all',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
   } catch (_) {}
 }
 
@@ -2612,7 +2700,7 @@ async function ensureSaleItemsQtyDecimal(db) {
 
 // Claves de configuración GLOBAL — las controla solo el admin y aplican a TODA la cuenta
 const GLOBAL_SETTINGS_KEYS = [
-    'recipesEnabled', 'priceNegotiationEnabled',
+    'recipesEnabled', 'heladeriaEnabled', 'priceNegotiationEnabled',
     'ivaEnabled', 'ivaPercentage',
     'currency', 'exchangeRate',
     'alertsEnabled', 'alertThreshold',
